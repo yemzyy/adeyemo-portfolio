@@ -1,0 +1,59 @@
+name: DevGuard security preflight (pilot)
+on:
+  push:
+    branches: ['main']
+  pull_request:
+    branches: ['main']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout portfolio
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: target
+          persist-credentials: false
+
+      - name: Checkout pinned DevGuard release
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: yemzyy/yemzyy-devguard
+          ref: 9f7a34bd61f87d66899ae75ebe8b81a1ae396d3e
+          path: scanner
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+
+      - name: Run offline report-only pilot
+        working-directory: scanner
+        run: python -m devguard "$GITHUB_WORKSPACE/target" --format json --output "$RUNNER_TEMP/devguard-report.json" --fail-on none
+
+      - name: Publish counts only
+        shell: bash
+        run: |
+          python - <<'PY'
+          import collections, json, os
+          from pathlib import Path
+          report = json.loads((Path(os.environ["RUNNER_TEMP"]) / "devguard-report.json").read_text())
+          totals = collections.Counter(f["severity"] for f in report["findings"])
+          lines = [
+              "## DevGuard preflight pilot",
+              f"Files scanned: {report['files_scanned']}",
+              f"Files skipped: {report['files_skipped']}",
+              f"Findings: {sum(totals.values())}",
+              f"High: {totals['high']} | Medium: {totals['medium']} | Low: {totals['low']}",
+              "",
+              "Report-only: findings do not gate this pilot. Counts are heuristics, not proof of vulnerabilities.",
+              "The full report is not uploaded.",
+          ]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+              out.write("\n".join(lines) + "\n")
+          PY
